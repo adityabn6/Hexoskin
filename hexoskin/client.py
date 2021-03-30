@@ -17,13 +17,12 @@ from collections import deque
 
 if sys.version_info[0] >= 3:
 
-    from urllib.parse import parse_qsl, urlparse, quote
+    from urllib.parse import parse_qsl, urlparse, quote,urlsplit
     strtypes = (str, bytes)
 else:
     from urlparse import parse_qsl, urlparse
     from urllib import quote
     strtypes = (basestring,)
-
 from hashlib import sha1
 from .errors import (HttpBadRequest, ApiError, HttpUnauthorized, HttpForbidden, HttpNotFound, HttpMethodNotAllowed,
                      HttpInternalServerError, HttpNotImplemented, HttpError)
@@ -339,17 +338,20 @@ class ApiResourceInstance(object):
 
 class ApiHelper(object):
 
-    def __init__(self, api_key=None, api_secret=None, api_version='', auth=None, base_url=None, verify_ssl=True):
+    def __init__(self, api_key=None, api_secret=None, api_version='', auth=None, base_url=None,
+                 redirect_url=None, verify_ssl=True):
         super(ApiHelper, self).__init__()
         self.resource_conf = {}
         self.resources = {}
         self._resource_cache = None
         self._object_cache = ApiObjectCache(self)
-
-        self.api_key = api_key
-        self.api_secret = api_secret
         self.api_version = api_version
-        self.auth = self._create_auth(auth, key=api_key, secret=api_secret)
+        self.api_key = api_key
+        if redirect_url:
+            self.auth = self.oauth2_get_access_token(auth, api_key, redirect_url, base_url)
+        else:
+            self.api_secret = api_secret
+            self.auth = self._create_auth(auth, key=api_key, secret=api_secret)
         self.base_url = self._parse_base_url(base_url)
         self.verify_ssl = verify_ssl
 
@@ -358,6 +360,7 @@ class ApiHelper(object):
                 self.base_url, sys.version_info.major, self.api_version)))).rstrip('.')
 
     def __getattr__(self, name):
+        print(name)
         if len(self.resources) == 0:
             self.build_resources()
         if name in self.resources:
@@ -394,9 +397,10 @@ class ApiHelper(object):
             self._fetch_resource_list()
 
     def _create_auth(self, auth, key=None, secret=None):
+
         if not auth:
             return None
-        elif isinstance(auth, (requests.auth.HTTPBasicAuth, HexoAuth, OAuth1Token, OAuth2Token)):
+        elif isinstance(auth, (requests.auth.HTTPBasicAuth, HexoAuth, OAuth2Token)):
             return auth
         elif isinstance(auth, strtypes):
             return HexoAuth(key, secret, *auth.split(':'))
@@ -508,74 +512,31 @@ class ApiHelper(object):
             raise HttpNotImplemented(response)
         raise HttpError(response)
 
-    def oauth1_get_request_token_url(self, callback_uri):
-        self.auth = OAuth1Token(self.api_key, self.api_secret, oauth_callback=callback_uri)
-        # oauth_header = create_oauth_header(oauth, 'POST', request_token_url, secret)
-        # return requests.post(request_token_url, headers={'Authorization': oauth_header})
-        resp = self.post('/oauth/request_token')
-        tokens = oauth_parse_qs(resp.content)
-        self.auth.set(**tokens)
-        return '%s/oauth/authorize?oauth_token=%s' % (self.base_url, tokens['oauth_token'])
 
-    def oauth1_get_access_token(self, url):
-        tokens = oauth_parse_qs(url)
-        self.auth.oauth_verifier = tokens['oauth_verifier']
-        resp = self.post('/oauth/access_token')
-        self.auth.set(**oauth_parse_qs(resp.content))
+    def oauth2_get_access_token(self, auth, api_key, redirect_url, base_url, **kwargs):
+        s = requests.session()
+        url = '{}/api/connect/login?redirect_uri={}&client_id={}&response_type=token'. \
+            format(base_url, redirect_url, api_key)
+        resp = s.get(url)
+        form = {}
+        if isinstance(auth, str):
+            auth = auth.split(':')
+        username, password = auth
+        form['csrfmiddlewaretoken'] = resp.text.split('csrfmiddlewaretoken" value="')[1].split('"')[0]
+        form['username'] = username
+        form['password'] = password
+        response = s.post(resp.url, data=form, headers={'referer': url})
+
+        url_form_server = urlsplit(response.url, allow_fragments=True)
+        params = {}
+        for param in url_form_server.fragment.split('&'):
+            print(param)
+            key, value = param.split('=')
+            params[key] = value
+        self.auth = OAuth2Token(**params)
         return self.auth
 
-    def oauth2_get_request_token_url(self, callback_uri, grant_type='authorization_code', scope='readonly'):
-        self.auth = OAuth2Token(**{
-            'key': self.api_key,
-            'secret': self.api_secret,
-            'callback_uri': callback_uri,
-            'grant_type': grant_type,
-            'scope': scope,
-        })
-        get_args = {
-            'response_type': self.auth.response_type,
-            'state': self.auth.generate_state(),
-            'client_id': self.api_key,
-            'scope': self.auth.scope,
-            'redirect_uri': self.auth.callback_uri,
-        }
-        querystr = '&'.join('%s=%s' % (k, oauth_encode(v)) for k, v in get_args.items())
-        return '%s/api/connect/oauth2/auth/?%s' % (self.base_url, querystr)
-
-    def oauth2_get_access_token(self, *args, **kwargs):
-        """
-        Gets the access token from the URL returned by an oauth2 user
-        authentication or from a user/pass combination for a password
-        grant_type client.
-        """
-        if len(args) == 1:
-            url = args[0]
-            bits = oauth_parse_qs(url, fragment=self.auth.response_type == 'token')
-            if self.auth.state != bits['state']:
-                raise Exception("State verification failed! Couldn't find %s in %s" % (self.auth.state, bits))
-            if self.auth.response_type == 'code':
-                return self._fetch_oauth2_access_token(
-                    grant_type='authorization_code',
-                    code=bits['code'],
-                    redirect_uri=self.auth.callback_uri
-                )
-            elif self.auth.response_type == 'token':
-                self.auth.set(**bits)
-                return self.auth
-        elif len(args) == 2:
-            kwargs.update(zip(('username', 'password'), args))
-            self.auth = OAuth2Token(self.api_key, self.api_secret)
-            return self._fetch_oauth2_access_token(grant_type='password', **kwargs)
-        else:
-            raise ValueError('Unexpected arguments passed to oauth2_get_access_token()')
-
-    def _fetch_oauth2_access_token(self, **kwargs):
-        basicauth = requests.auth.HTTPBasicAuth(self.api_key, self.api_secret)
-        response = requests.post('%s/api/connect/oauth2/token/' % self.base_url, data=kwargs, auth=basicauth)
-        if response.status_code >= 400:
-            self._throw_http_exception(response)
-        self.auth.set(**response.json())
-        return self.auth
+        #
 
     def refresh_access_token(self, token=None):
         """Refreshes the current OAuth2Token if possible."""
@@ -619,67 +580,6 @@ class HexoAuth(requests.auth.HTTPBasicAuth):
         # print '(%s, %s, %s) = %s' % (self.api_secret, ts, request.url, digest)
         return request
 
-
-class OAuth1Token(object):
-    """
-    Basic OAuth1 support in combination with ApiHelper.
-    """
-
-    __slots__ = (
-        'oauth_consumer_key',
-        'oauth_consumer_secret',
-        'oauth_callback',
-        'oauth_token',
-        'oauth_token_secret',
-        'oauth_authorized_realms',
-        'oauth_verifier',
-        'oauth_callback_confirmed',
-    )
-
-    _request_keys = ('oauth_callback', 'oauth_token', 'oauth_token_secret', 'oauth_verifier')
-
-    def __init__(self, oauth_consumer_key, oauth_consumer_secret, **kwargs):
-        self.oauth_consumer_key = oauth_consumer_key
-        self.oauth_consumer_secret = oauth_consumer_secret
-        self.set(**kwargs)
-
-    def set(self, **kwargs):
-        for k, v in kwargs.items():
-            setattr(self, k, v)
-
-    def _request_args(self):
-        return dict(filter(lambda kv: kv[1] is not None, [(k, getattr(self, k, None)) for k in self._request_keys]))
-
-    def __call__(self, request):
-        req_params = oauth_parse_qs(request.url)
-        oauth_vars = self._request_args()
-        token_secret = oauth_vars.pop('oauth_token_secret', '')
-        key = '&'.join(oauth_encode(i) for i in [self.oauth_consumer_secret, token_secret])
-
-        oauth_vars['oauth_consumer_key'] = self.oauth_consumer_key
-        oauth_vars['oauth_signature_method'] = 'HMAC-SHA1'
-        oauth_vars['oauth_nonce'] = random.randint(1000000, 9999999)
-        oauth_vars['oauth_timestamp'] = int(time.time())
-
-        oauth_vars = {oauth_encode(k): oauth_encode(str(v)) for k, v in oauth_vars.items()}
-
-        params = oauth_vars.copy()
-        params.pop('realms', None)
-        params.update(req_params or {})
-        params_str = '&'.join('%s=%s' % (k, v) for k, v in sorted(params.items()))
-
-        qpos = request.url.rfind('?')
-        uri = request.url[:qpos if qpos > -1 else len(request.url)]
-        base_str = '&'.join(oauth_encode(i) for i in [request.method.upper(), uri, params_str])
-
-        oauth_vars['oauth_signature'] = oauth_encode(binascii.b2a_base64(hmac.new(key, base_str, sha1).digest())[:-1])
-        # print ' key: %s' % key
-        # print ' params: %s' % params
-        # print ' base_str: %s' % base_str
-        # print ' sig: %s' % oauth_vars['oauth_signature']
-
-        request.headers['Authorization'] = 'OAuth ' + ','.join('%s="%s"' % (k, v) for k, v in oauth_vars.items())
-        return request
 
 
 class OAuth2Token(object):
@@ -735,10 +635,11 @@ class OAuth2Token(object):
 
 class HexoApi(ApiHelper):
 
-    def __init__(self, api_key, api_secret, api_version='', auth=None, base_url=None, verify_ssl=True):
+    def __init__(self, api_key, api_secret, api_version='', auth=None, base_url=None, redirect_url=None, verify_ssl=True):
         if base_url is None:
             base_url = 'https://api.hexoskin.com'
-        return super(HexoApi, self).__init__(api_key, api_secret, api_version, auth, base_url, verify_ssl=verify_ssl)
+        return super(HexoApi, self).__init__(api_key, api_secret, api_version, auth, base_url, redirect_url,
+                                             verify_ssl=verify_ssl)
 
 
 class ApiResponse(object):

@@ -13,33 +13,32 @@ if sys.version_info[0] < 3:
     input = raw_input
 
 
-# Example of setting a new cache file.
-# hexoskin.client.CACHED_API_RESOURCE_LIST = '.new_file'
 
-# You may create a .hxauth file with name=value pairs, one per line, which
-# will populate the auth config.
-if not os.path.exists('.hxauth'):
-    with open('.hxauth', 'w') as f:
-        str1 = 'api_key = your_key\n' \
-              'api_secret = your_secret\n' \
-              'auth = user@example.com:passwd\n' \
-              'base_url = https://api.hexoskin.com\n'
-        f.write(str1)
+def get_api_client():
+    if not os.path.exists('.hxauth'):
+        with open('.hxauth', 'w') as f:
+            str1 = 'api_key = your_key\n' \
+                  'api_secret = your_secret\n' \
+                  'auth = user@example.com:passwd\n' \
+                  'base_url = https://api.hexoskin.com\n'
+            f.write(str1)
+    try:
+        with open('.hxauth', 'r') as f:
+            conf = dict(map(str.strip, l.split('=', 1)) for l in f.readlines() if l and not l.startswith('#'))
+    except:
+        raise IOError('Unable to parse .hxauth file!  Please verify that the syntax is correct.')
 
-try:
-    with open('.hxauth', 'r') as f:
-        conf = dict(map(str.strip, l.split('=', 1)) for l in f.readlines() if l and not l.startswith('#'))
-except:
-    raise IOError('Unable to parse .hxauth file!  Please verify that the syntax is correct.')
+    if conf['api_key'] == 'your_key':
+        raise ValueError('Plese fill the file: ".hxauth" with credentials')
 
-if conf['api_key'] == 'your_key':
-    raise ValueError('Plese fill the file: ".hxauth" with credentials')
-
-
-api = hexoskin.client.HexoApi(**conf)
+    return hexoskin.client.HexoApi(api_key= conf['api_key'], auth=conf['auth'],
+                                   base_url=conf['base_url'], api_secret=conf['api_secret'],
+                                   redirect_url=conf.get('redirect_url', '') )
 
 
 def basic_test():
+    api = get_api_client()
+
     """Runs through the some basic API operations."""
     # Get the current user's info
     user = api.account.list()[0]
@@ -120,8 +119,6 @@ def basic_test():
     print('datatypes ids {}'.format(datatypes_ids))
 
 
-
-
 class DataPoller(object):
     """An example of an approach for polling for realtime data in a cache-
     friendly fashon."""
@@ -156,21 +153,13 @@ def download_raw(**kwargs):
         'edf': 'application/x-edf',
         'zip': 'application/octet-stream',
     }
+    api = get_api_client()
     fmt = kwargs.pop('format', 'edf').lower()
     mimetype = formats[fmt]
     fname = '{}.{}'.format('_'.join('{}_{}'.format(k, v) for k, v in kwargs.items()), fmt)
-    api.oauth2_get_access_token(*conf['auth'].split(':', 1))
     with open(fname, 'wb') as f:
         f.write(api.data.list(kwargs, mimetype))
     print("File written as {}".format(fname))
-
-
-def oauth2_authorization_code(redirect_uri='https://www.example.com/'):
-    auth_url = api.oauth2_get_request_token_url(redirect_uri)
-    token_url = input('Go to:\n\n{}\n\nPaste the resulting redirect URL here:'.format(auth_url))
-    if token_url:
-        api.oauth2_get_access_token(token_url)
-        return api.account.list()
 
 
 if __name__ == '__main__':
