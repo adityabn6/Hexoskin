@@ -348,7 +348,7 @@ class ApiHelper(object):
         self.api_version = api_version
         self.api_key = api_key
         if redirect_url:
-            self.auth = self.oauth2_get_access_token(auth, api_key, redirect_url, base_url)
+            self.auth = OAuth2Token.generate_access_token(auth, api_key, redirect_url, base_url)
         else:
             self.api_secret = api_secret
             self.auth = self._create_auth(auth, key=api_key, secret=api_secret)
@@ -360,7 +360,6 @@ class ApiHelper(object):
                 self.base_url, sys.version_info.major, self.api_version)))).rstrip('.')
 
     def __getattr__(self, name):
-        print(name)
         if len(self.resources) == 0:
             self.build_resources()
         if name in self.resources:
@@ -513,28 +512,7 @@ class ApiHelper(object):
         raise HttpError(response)
 
 
-    def oauth2_get_access_token(self, auth, api_key, redirect_url, base_url, **kwargs):
-        s = requests.session()
-        url = '{}/api/connect/login?redirect_uri={}&client_id={}&response_type=token'. \
-            format(base_url, redirect_url, api_key)
-        resp = s.get(url)
-        form = {}
-        if isinstance(auth, str):
-            auth = auth.split(':')
-        username, password = auth
-        form['csrfmiddlewaretoken'] = resp.text.split('csrfmiddlewaretoken" value="')[1].split('"')[0]
-        form['username'] = username
-        form['password'] = password
-        response = s.post(resp.url, data=form, headers={'referer': url})
 
-        url_form_server = urlsplit(response.url, allow_fragments=True)
-        params = {}
-        for param in url_form_server.fragment.split('&'):
-            print(param)
-            key, value = param.split('=')
-            params[key] = value
-        self.auth = OAuth2Token(**params)
-        return self.auth
 
         #
 
@@ -631,6 +609,32 @@ class OAuth2Token(object):
         elif val != 'password':
             raise ValueError('Invalid or unsupported grant_type specified.')
         self._grant_type = val
+
+
+
+    @staticmethod
+    def generate_access_token(auth, api_key, redirect_url, base_url, **kwargs):
+        #Generate a oauth2token through Hexoskin login page
+        s = requests.session()
+        url = '{}/api/connect/login?redirect_uri={}&client_id={}&response_type=token'. \
+            format(base_url, redirect_url, api_key)
+        resp = s.get(url)
+        form = {}
+        if isinstance(auth, str):
+            auth = auth.split(':')
+        username, password = auth
+        form['csrfmiddlewaretoken'] = resp.text.split('csrfmiddlewaretoken" value="')[1].split('"')[0]
+        form['username'] = username
+        form['password'] = password
+        response = s.post(resp.url, data=form, headers={'referer': url})
+
+        url_form_server = urlsplit(response.url, allow_fragments=True)
+        params = {}
+        for param in url_form_server.fragment.split('&'):
+            key, value = param.split('=')
+            params[key] = value
+
+        return OAuth2Token(**params)
 
 
 class HexoApi(ApiHelper):
