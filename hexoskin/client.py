@@ -791,8 +791,8 @@ class ApiResponse(object):
 
     def __init__(self, response, method='GET'):
 
-        if 'application/json' in response.headers['Content-Type'] or 'application_json' in response.headers[
-            'Content-Type']:
+        if ('application/json' in response.headers['Content-Type'] 
+           or 'application_json' in response.headers[  'Content-Type']) and len(response.content):
             self.result = response.json()
         else:
             self.result = response.content
