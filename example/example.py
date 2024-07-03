@@ -1,23 +1,22 @@
 #!/usr/bin/python
 import datetime
 import os
-import sys
 import time
 
 import urllib3
 
 urllib3.disable_warnings()
 
-import hexoskin.client
-import hexoskin.errors
+import hexoskinclient.client
+import hexoskinclient.errors
 
 
 def basic_login():
     """basic example to perform login"""
     # You may create a .hxauth file with name=value pairs, one per line, which
     # will populate the auth config.
-    if not os.path.exists('.hxauth'):
-        with open('.hxauth', 'w') as f:
+    if not os.path.exists('../.hxauth'):
+        with open('../.hxauth', 'w') as f:
             str1 = 'api_key = your_key\n' \
                    'api_secret = your_secret\n' \
                    'auth = user@example.com:passwd\n' \
@@ -25,7 +24,7 @@ def basic_login():
             f.write(str1)
 
     try:
-        with open('.hxauth', 'r') as f:
+        with open('../.hxauth', 'r') as f:
             conf = dict(map(str.strip, l.split('=', 1)) for l in f.readlines() if l and not l.startswith('#'))
     except:
         raise IOError('Unable to parse .hxauth file!  Please verify that the syntax is correct.')
@@ -37,11 +36,11 @@ def basic_login():
         # try an oauth2 login
         auth = conf.pop('auth')
         username, password = auth.split(':')
-        api = hexoskin.client.HexoApi(**conf)
+        api = hexoskinclient.client.HexoApi(**conf)
         api.oauth2_get_access_token(username, password)
-    except hexoskin.errors.HttpBadRequest as e:
+    except hexoskinclient.errors.HttpBadRequest as e:
         # HexoAuth login
-        api = hexoskin.client.HexoApi(auth=auth, **conf)
+        api = hexoskinclient.client.HexoApi(auth=auth, **conf)
     return api
 
 
@@ -57,6 +56,10 @@ def basic_test():
     # # All the users you can see:
     users = api.user.list()
     print(f"List all users. n= {len(users)}")
+
+    # Get a list of resources, datatype for instance.
+    records = api.record.list()
+    print(f"List all records. n= {len(records)}")
 
     # Get a list of resources, datatype for instance.
     datatypes = api.datatype.list()
@@ -78,7 +81,7 @@ def basic_test():
     print('Try to delete a datatype')
     try:
         del datatypes[5]
-    except hexoskin.errors.HttpMethodNotAllowed as e:
+    except hexoskinclient.errors.HttpMethodNotAllowed as e:
         # All HttpErrors have an ApiResponse object in `response`.  The string
         # representation includes the body so can be quite large but it is often
         # useful.
@@ -175,7 +178,7 @@ def download_raw(format='edf', **kwargs):
     fname0 = '_'.join(f'{k}_{v}' for k, v in kwargs.items())
     fname = f'{fname0}.{fmt}'
     if fmt == 'csv':
-        data= api.data.list(kwargs, mimetype)
+        data = api.data.list(kwargs, mimetype)
         with open(fname,  'w') as f:
             for line in data:
                 f.write(','.join(line)+'\n')

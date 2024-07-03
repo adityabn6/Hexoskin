@@ -409,6 +409,8 @@ class ApiHelper(object):
                         pickle.dump(self.resource_conf, f)
                 except IOError as e:
                     print("Couldn't write to stash file: %s" % e)
+                except Exception as e:
+                    print(e)
         else:
             self._fetch_resource_list()
 
@@ -445,6 +447,8 @@ class ApiHelper(object):
             except HttpNotFound as e:
                 # Continue if a resource listed in /api/ is unavailable.
                 pass
+            except Exception as e:
+                print(e, n,r )
             time.sleep(.3)
 
     def _parse_base_url(self, base_url):

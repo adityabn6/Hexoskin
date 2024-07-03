@@ -3,15 +3,34 @@
 
 A Python client for accessing the Hexoskin API that provides simple, OOP-like access.
 
-This client requires the `requests` python library.
 
-    sudo pip install requests
+# Installation
 
+This code is best used as a python package
+
+```
+pip install hexoskin_api_python_client
+python
+import hexoskinclient
+```
+
+
+
+# Example
+To run the example:
+
+```
+cd example
+python3.9 -m venv hxclient
+source ./hxclient/bin/activate
+pip install -r requirements.txt
+python example.py
+```
+
+# Execution
 Initialize a client instance like this:
 
     api = hexoskin.client.HexoApi('myAPIkey', 'myAPIsecret')
-
-
 # Authorization
 
 You may pass an authorization object to each request using the `auth` keyword arg:
@@ -281,3 +300,4 @@ That will likely be a little too large to be useful though.  Each resource is st
     print records._conf
 
 You likely won't need that... but it's there!
+
