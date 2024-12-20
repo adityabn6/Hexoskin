@@ -9,9 +9,9 @@ A Python client for accessing the Hexoskin API that provides simple, OOP-like ac
 This code is best used as a python package
 
 ```
-pip install hexoskin_api_python_client
-python
-import hexoskinclient
+poetry install
+  #or
+pip install -e .
 ```
 
 
@@ -20,11 +20,9 @@ import hexoskinclient
 To run the example:
 
 ```
-cd example
-python3.9 -m venv hxclient
-source ./hxclient/bin/activate
-pip install -r requirements.txt
-python example.py
+python example/example.py
+  #or
+poetry run python example/example.py
 ```
 
 # Execution

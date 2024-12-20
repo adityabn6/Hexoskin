@@ -2,43 +2,53 @@
 import datetime
 import os
 import time
+import wave
 
 import urllib3
 
-urllib3.disable_warnings()
 
 import hexoskinclient.client
 import hexoskinclient.errors
+
+urllib3.disable_warnings()
 
 
 def basic_login():
     """basic example to perform login"""
     # You may create a .hxauth file with name=value pairs, one per line, which
     # will populate the auth config.
-    if not os.path.exists('../.hxauth'):
-        with open('../.hxauth', 'w') as f:
-            str1 = 'api_key = your_key\n' \
-                   'api_secret = your_secret\n' \
-                   'auth = user@example.com:passwd\n' \
-                   'base_url = https://api.hexoskin.com\n'
+    if not os.path.exists(".hxauth"):
+        with open(".hxauth", "w") as f:
+            str1 = (
+                "api_key = your_key\n"
+                "api_secret = your_secret\n"
+                "auth = user@example.com:passwd\n"
+                "base_url = https://api.hexoskin.com\n"
+            )
             f.write(str1)
 
     try:
-        with open('../.hxauth', 'r') as f:
-            conf = dict(map(str.strip, l.split('=', 1)) for l in f.readlines() if l and not l.startswith('#'))
-    except:
-        raise IOError('Unable to parse .hxauth file!  Please verify that the syntax is correct.')
+        with open(".hxauth", "r") as f:
+            conf = dict(
+                map(str.strip, line.split("=", 1))
+                for line in f.readlines()
+                if line and not line.startswith("#")
+            )
+    except Exception:
+        raise IOError(
+            "Unable to parse .hxauth file!  Please verify that the syntax is correct."
+        )
 
-    if conf['api_key'] == 'your_key':
-        raise ValueError('Plese fill the file: ".hxauth" with credentials')
+    if conf["api_key"] == "your_key":
+        raise ValueError('Please fill the file: ".hxauth" with credentials')
 
     try:
         # try an oauth2 login
-        auth = conf.pop('auth')
-        username, password = auth.split(':')
+        auth = conf.pop("auth")
+        username, password = auth.split(":")
         api = hexoskinclient.client.HexoApi(**conf)
         api.oauth2_get_access_token(username, password)
-    except hexoskinclient.errors.HttpBadRequest as e:
+    except hexoskinclient.errors.HttpBadRequest:
         # HexoAuth login
         api = hexoskinclient.client.HexoApi(auth=auth, **conf)
     return api
@@ -51,7 +61,7 @@ def basic_test():
     """Runs through the some basic API operations."""
     # Get the current user's info
     user = api.account.list()[0]
-    print("Get current user {user}")
+    print(f"Get current user {user}")
 
     # # All the users you can see:
     users = api.user.list()
@@ -61,6 +71,7 @@ def basic_test():
     records = api.record.list()
     print(f"List all records. n= {len(records)}")
 
+    download_and_rest(291165)
     # Get a list of resources, datatype for instance.
     datatypes = api.datatype.list()
     print(f"List the first datatypes. n= {len(datatypes)}")
@@ -74,11 +85,11 @@ def basic_test():
 
     # `datatypes` is a ApiResourceList of ApiResourceInstances.  You can
     # `access it like a list:
-    print(f'print the first Datatype: {datatypes[0]}')
+    print(f"print the first Datatype: {datatypes[0]}")
 
     # You can delete right from the list!  This would send a delete request to
     # the API except it's not allowed.
-    print('Try to delete a datatype')
+    print("Try to delete a datatype")
     try:
         del datatypes[5]
     except hexoskinclient.errors.HttpMethodNotAllowed as e:
@@ -88,44 +99,60 @@ def basic_test():
         print(f"Datatype {datatypes[5]} not deleted. The log message is {e.response}")
 
     # You can create items. Range for instance:
-
-    start = datetime.datetime.now().timestamp()*api.freq
+    start = datetime.datetime.now().timestamp() * api.freq
     new_range = api.range.create(
-        {'name': 'Original_range', 'start':start, 'end': start+5000, 'user': user.resource_uri})
-    print(f'Result after creating a range: \n  range_info: {new_range}   range_name: {new_range.name}  '
-          f' range_user: {new_range.user}')
+        {
+            "name": "Original_range",
+            "start": start,
+            "end": start + 5000,
+            "user": user.resource_uri,
+        }
+    )
+    print(
+        f"Result after creating a range: \n  range_info: {new_range}   range_name: {new_range.name}  "
+        f" range_user: {new_range.user}"
+    )
 
     # `new_range` is an ApiResourceInstance.  You can modify it in place:
-    new_range.name = 'Modified range name'
+    new_range.name = "Modified range name"
 
     # And update the server:
     new_range.update()
-    print(f'Result after modyfying a range: \n  range_info: {new_range}   range_name: {new_range.name} '
-          f'  range_user: {new_range.user}')
+    print(
+        f"Result after modyfying a range: \n  range_info: {new_range}   range_name: {new_range.name} "
+        f"  range_user: {new_range.user}"
+    )
     # And update the server directly in one line:
-    new_range.update({'name': 'Remodified range name'})
-    print(f'Result after modyfying a range: \n  range_info: {new_range}   range_name: {new_range.name}  '
-          f' range_user: {new_range.user}')
+    new_range.update({"name": "Remodified range name"})
+    print(
+        f"Result after modyfying a range: \n  range_info: {new_range}   range_name: {new_range.name}  "
+        f" range_user: {new_range.user}"
+    )
 
-    at = api.activitytype.list()
+    _at = api.activitytype.list()
     # And of course, delete it:
     new_range.delete()
 
     # Note how I can use an ApiResourceInstance as a value here:
     new_range2 = api.range.create(
-        {'name': 'Original_range', 'start': start, 'end': start+5000, 'user': user})
-    print(f'Result after creating a range: \n  range_info: {new_range2}   range_name: {new_range2.name}  '
-          f' range_user: {new_range2.user}')
+        {"name": "Original_range", "start": start, "end": start + 5000, "user": user}
+    )
+    print(
+        f"Result after creating a range: \n  range_info: {new_range2}   range_name: {new_range2.name}  "
+        f" range_user: {new_range2.user}"
+    )
     new_range2.delete()
-    print(f'Result after deleting a range: \n  range_info: {new_range2}   range_name: {new_range2.name} '
-          f'  range_user: {new_range2.user}')
+    print(
+        f"Result after deleting a range: \n  range_info: {new_range2}   range_name: {new_range2.name} "
+        f"  range_user: {new_range2.user}"
+    )
 
     # Get a list all the elements of a query.
     # This call the "next" api address until all the data are downloaded.
     # Note: this will make many fast calls to the api. The api may not allow it.
     # Note: This can create memory issues if more than 1000 values are downloaded. See next example
     datatypes = api.datatype.list().prefetch_all()
-    print(f'preteched a total of {len(datatypes)} datatypes')
+    print(f"preteched a total of {len(datatypes)} datatypes")
 
     # Get a list all the elements of a call through a generator
     # The elements are fetched on the api as needed. This is useful to limit memory usage when
@@ -133,7 +160,52 @@ def basic_test():
     datatypes_ids = []
     for i, a in enumerate(api.datatype.list().iter_all()):
         datatypes_ids.append(a.id)
-    print(f'datatypes ids {datatypes_ids}')
+    print(f"datatypes ids {datatypes_ids}")
+
+
+def download_and_rest(record_id):
+    """example to download data and write 'is_rest.wav'"""
+    print(f"download record data {record_id}")
+
+    act_autodetect = download_autodetect(record_id)
+    download_raw(format="zip", record=record_id)
+    with open(os.path.join(f"record_{record_id}", "activity_autodetect.txt"), "w") as f:
+        for i, act in enumerate(act_autodetect):
+            f.write(f"{i},{act}\n")
+
+
+def download_autodetect(record_id):
+    rec = api.record.get(record_id)
+
+    # {"model": "hexostore.activitytype", "pk": 501, "fields": {"role": 0, "base": 4, "name": "bikeAutodetected"}},
+    # {"model": "hexostore.activitytype", "pk": 508, "fields": {"role": 0, "base": 1, "name": "restAutodetected"}},
+    # {"model": "hexostore.activitytype", "pk": 510, "fields": {"role": 0, "base": 4, "name": "runAutodetected"}},
+    # {"model": "hexostore.activitytype", "pk": 512, "fields": {"role": 0, "base": 0, "name": "sleepAutodetected"}},
+    # {"model": "hexostore.activitytype", "pk": 515, "fields": {"role": 0, "base": 2, "name": "walkAutodetected"}},
+    act = {501: 1, 508: 2, 510: 4, 512: 8, 515: 16}
+
+    rngs = api.range.list(
+        user=rec.user,
+        activitytype__in=list(act.keys()),
+        rank__gte=0,
+        start__gte=rec.start,
+        end__lte=rec.end,
+        limit=100,
+        show_all=1,
+    )
+    while rngs.nexturl:
+        rngs.load_next()
+        print("load next ranges")
+    duration = int((rec.end - rec.start) / 256)
+
+    activity_mask = [0] * duration
+    for rng in rngs:
+        act_id = int(rng.context["activitytype"].split("/")[-2])
+        idx_start = int((rng.start - rec.start) / 256)
+        idx_end = int((rng.end - rec.start) / 256)
+        for idx in range(idx_start, idx_end):
+            activity_mask[idx] = act[act_id]
+    return activity_mask
 
 
 class DataPoller(object):
@@ -151,7 +223,7 @@ class DataPoller(object):
         now = int(time.mktime(datetime.datetime.now().timetuple())) * 256
         if now - self.since > self.window:
             self.since = now
-        self.filter_args.update({'start': self.since, 'end': self.since + self.window})
+        self.filter_args.update({"start": self.since, "end": self.since + self.window})
         result = self.api.data.list(datatype__in=self.datatypes, **self.filter_args)
         if result:
             self.since = max([max(v)[0] for d, v in result[0].data.items()])
@@ -160,7 +232,7 @@ class DataPoller(object):
         return []
 
 
-def download_raw(format='edf', **kwargs):
+def download_raw(format="edf", **kwargs):
     """
     An example of downloading raw data and saving it to disk.
     Args:
@@ -169,24 +241,29 @@ def download_raw(format='edf', **kwargs):
         range=12345 for sane filenames.
     """
     formats = {
-        'edf': 'application/x-edf',
-        'zip': 'application/octet-stream',
-        'csv': 'text/csv'
+        "edf": "application/x-edf",
+        "zip": "application/octet-stream",
+        "csv": "text/csv",
     }
     fmt = format.lower()
     mimetype = formats[fmt]
-    fname0 = '_'.join(f'{k}_{v}' for k, v in kwargs.items())
-    fname = f'{fname0}.{fmt}'
-    if fmt == 'csv':
+    fname0 = "_".join(f"{k}_{v}" for k, v in kwargs.items())
+    fname = f"{fname0}.{fmt}"
+    if fmt == "csv":
         data = api.data.list(kwargs, mimetype)
-        with open(fname,  'w') as f:
+        with open(fname, "w") as f:
             for line in data:
-                f.write(','.join(line)+'\n')
+                f.write(",".join(line) + "\n")
     else:
-        with open(fname,  'wb') as f:
+        with open(fname, "wb") as f:
             f.write(api.data.list(kwargs, mimetype))
+        if fmt == "zip":
+            import zipfile
+
+            with zipfile.ZipFile(fname, "r") as zip_ref:
+                zip_ref.extractall(".")
     print("File written as {}".format(fname))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     basic_test()
