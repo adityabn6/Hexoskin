@@ -1,11 +1,9 @@
 #!/usr/bin/python
 import datetime
-import os
 import time
-import wave
+from pathlib import Path
 
 import urllib3
-
 
 import hexoskinclient.client
 import hexoskinclient.errors
@@ -17,8 +15,8 @@ def basic_login():
     """basic example to perform login"""
     # You may create a .hxauth file with name=value pairs, one per line, which
     # will populate the auth config.
-    if not os.path.exists(".hxauth"):
-        with open(".hxauth", "w") as f:
+    if not Path(".hxauth").exists():
+        with Path.open(".hxauth", "w") as f:
             str1 = (
                 "api_key = your_key\n"
                 "api_secret = your_secret\n"
@@ -28,16 +26,10 @@ def basic_login():
             f.write(str1)
 
     try:
-        with open(".hxauth", "r") as f:
-            conf = dict(
-                map(str.strip, line.split("=", 1))
-                for line in f.readlines()
-                if line and not line.startswith("#")
-            )
+        with Path.open(".hxauth") as f:
+            conf = dict(map(str.strip, line.split("=", 1)) for line in f if line and not line.startswith("#"))
     except Exception:
-        raise IOError(
-            "Unable to parse .hxauth file!  Please verify that the syntax is correct."
-        )
+        raise OSError("Unable to parse .hxauth file!  Please verify that the syntax is correct.") from None
 
     if conf["api_key"] == "your_key":
         raise ValueError('Please fill the file: ".hxauth" with credentials')
@@ -48,7 +40,7 @@ def basic_login():
         username, password = auth.split(":")
         api = hexoskinclient.client.HexoApi(**conf)
         api.oauth2_get_access_token(username, password)
-    except hexoskinclient.errors.HttpBadRequest:
+    except hexoskinclient.errors.HttpBadRequestError:
         # HexoAuth login
         api = hexoskinclient.client.HexoApi(auth=auth, **conf)
     return api
@@ -62,6 +54,14 @@ def basic_test():
     # Get the current user's info
     user = api.account.list()[0]
     print(f"Get current user {user}")
+
+    dev = api.device.list()
+
+    if dev.nexturl:
+        total = dev.response.json()["meta"]["total_count"]
+        print(f"List of n={len(dev)} devices out of  {total} devices")
+    else:
+        print(f"List all devices. n= {len(dev)}")
 
     # # All the users you can see:
     users = api.user.list()
@@ -92,7 +92,7 @@ def basic_test():
     print("Try to delete a datatype")
     try:
         del datatypes[5]
-    except hexoskinclient.errors.HttpMethodNotAllowed as e:
+    except hexoskinclient.errors.HttpMethodNotAllowedError as e:
         # All HttpErrors have an ApiResponse object in `response`.  The string
         # representation includes the body so can be quite large but it is often
         # useful.
@@ -134,9 +134,7 @@ def basic_test():
     new_range.delete()
 
     # Note how I can use an ApiResourceInstance as a value here:
-    new_range2 = api.range.create(
-        {"name": "Original_range", "start": start, "end": start + 5000, "user": user}
-    )
+    new_range2 = api.range.create({"name": "Original_range", "start": start, "end": start + 5000, "user": user})
     print(
         f"Result after creating a range: \n  range_info: {new_range2}   range_name: {new_range2.name}  "
         f" range_user: {new_range2.user}"
@@ -152,14 +150,12 @@ def basic_test():
     # Note: this will make many fast calls to the api. The api may not allow it.
     # Note: This can create memory issues if more than 1000 values are downloaded. See next example
     datatypes = api.datatype.list().prefetch_all()
-    print(f"preteched a total of {len(datatypes)} datatypes")
+    print(f"prefetched a total of {len(datatypes)} datatypes")
 
     # Get a list all the elements of a call through a generator
     # The elements are fetched on the api as needed. This is useful to limit memory usage when
     # more than 1000 values are expected.
-    datatypes_ids = []
-    for i, a in enumerate(api.datatype.list().iter_all()):
-        datatypes_ids.append(a.id)
+    datatypes_ids = [a.id for a in api.datatype.list().iter_all()]
     print(f"datatypes ids {datatypes_ids}")
 
 
@@ -169,7 +165,7 @@ def download_and_rest(record_id):
 
     act_autodetect = download_autodetect(record_id)
     download_raw(format="zip", record=record_id)
-    with open(os.path.join(f"record_{record_id}", "activity_autodetect.txt"), "w") as f:
+    with Path(f"record_{record_id}", "activity_autodetect.txt").open("w") as f:
         for i, act in enumerate(act_autodetect):
             f.write(f"{i},{act}\n")
 
@@ -177,11 +173,6 @@ def download_and_rest(record_id):
 def download_autodetect(record_id):
     rec = api.record.get(record_id)
 
-    # {"model": "hexostore.activitytype", "pk": 501, "fields": {"role": 0, "base": 4, "name": "bikeAutodetected"}},
-    # {"model": "hexostore.activitytype", "pk": 508, "fields": {"role": 0, "base": 1, "name": "restAutodetected"}},
-    # {"model": "hexostore.activitytype", "pk": 510, "fields": {"role": 0, "base": 4, "name": "runAutodetected"}},
-    # {"model": "hexostore.activitytype", "pk": 512, "fields": {"role": 0, "base": 0, "name": "sleepAutodetected"}},
-    # {"model": "hexostore.activitytype", "pk": 515, "fields": {"role": 0, "base": 2, "name": "walkAutodetected"}},
     act = {501: 1, 508: 2, 510: 4, 512: 8, 515: 16}
 
     rngs = api.range.list(
@@ -208,7 +199,7 @@ def download_autodetect(record_id):
     return activity_mask
 
 
-class DataPoller(object):
+class DataPoller:
     """An example of an approach for polling for realtime data in a cache-
     friendly fashon."""
 
@@ -232,7 +223,7 @@ class DataPoller(object):
         return []
 
 
-def download_raw(format="edf", **kwargs):
+def download_raw(format="edf", **kwargs):  # noqa: A002
     """
     An example of downloading raw data and saving it to disk.
     Args:
@@ -251,18 +242,18 @@ def download_raw(format="edf", **kwargs):
     fname = f"{fname0}.{fmt}"
     if fmt == "csv":
         data = api.data.list(kwargs, mimetype)
-        with open(fname, "w") as f:
+        with Path.open(fname, "w") as f:
             for line in data:
                 f.write(",".join(line) + "\n")
     else:
-        with open(fname, "wb") as f:
+        with Path.open(fname, "wb") as f:
             f.write(api.data.list(kwargs, mimetype))
         if fmt == "zip":
             import zipfile
 
             with zipfile.ZipFile(fname, "r") as zip_ref:
                 zip_ref.extractall(".")
-    print("File written as {}".format(fname))
+    print(f"File written as {fname}")
 
 
 if __name__ == "__main__":

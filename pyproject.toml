@@ -1,16 +1,58 @@
-[tool.poetry]
+[project]
 name = "hexoskinclient"
-version = "0.1.1"
-description = "Tool to communicato with the api "
-authors = ["Simon Dubeau <simon.dubeau@carretechnologies.com>"]
+version = "0.2.0"
+description = "Tool to communicate with the api "
+authors = [
+    { name = "Simon Dubeau", email = "simon.dubeau@carretechnologies.com" },
+]
 license = "Proprietary"
 readme = "README.md"
+requires-python = ">=3.9,<4"
 
-[tool.poetry.dependencies]
-python = "^3.9"
-requests = "^2.31"
-
+dependencies = [
+    "requests >= 2.31, <3"
+]
 
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
+
+
+
+[tool.ruff.lint]
+select = [
+    "ALL",
+]
+ignore = [
+    "ANN", # handled by mypy
+    "D", # pydocstyle
+    "COM812", "ISC001",
+    "EM101", # Exception must not use a string literal, assign to variable first. To enable.
+    "EM102", # Exception must not use an f-string literal, assign to variable first. To enable.
+    "FBT002", # Boolean default positional argument in function definition. To enable.
+    "TRY003", # Avoid specifying long messages outside the exception class. To enable.
+    "TRY002", # creat eown exception
+    "T201", # print allowed
+    "PLR0913", # Too many
+    "PLR2004", # use variable instead of constant
+    "SLF001", #Private member accessed:
+    "RUF200",
+    "DTZ006", #timezone
+    "DTZ005", #timezone
+    "B026", # Star-arg unpacking after a keyword argument is strongly discouraged
+    "BLE001", # catch blind ecxception
+    "S113", # request without timeout
+    "S301" # pickle
+]
+
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+    "ERA001", # Found commented-out code
+    "PLR2004", # magic numbers (2xx, 4xx, ...)
+    "S101", # Use of `assert` detected
+]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 119

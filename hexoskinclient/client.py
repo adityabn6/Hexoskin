@@ -5,29 +5,29 @@ import datetime
 import hashlib
 import hmac
 import json
-import os
 import pickle
-import random
 import re
+import secrets
 import struct
 import sys
 import time
 from collections import deque
 from hashlib import sha1
-from urllib.parse import parse_qsl, urlparse, quote
+from pathlib import Path
+from urllib.parse import parse_qsl, quote, urlparse
 
 import requests
 
 from .errors import (
-    HttpBadRequest,
     ApiError,
-    HttpUnauthorized,
-    HttpForbidden,
-    HttpNotFound,
-    HttpMethodNotAllowed,
-    HttpInternalServerError,
-    HttpNotImplemented,
+    HttpBadRequestError,
     HttpError,
+    HttpForbiddenError,
+    HttpInternalServerError,
+    HttpMethodNotAllowedError,
+    HttpNotFoundError,
+    HttpNotImplementedError,
+    HttpUnauthorizedError,
 )
 
 strtypes = (str, bytes)
@@ -35,7 +35,7 @@ CACHED_API_RESOURCE_LIST = ".api_stash"
 DEFAULT_CONTENT_TYPE = "application/json"
 
 
-class ApiResourceAccessor(object):
+class ApiResourceAccessor:
     """
     Accessor to the resource of the api
     /api/range/, /api/user/ ...
@@ -46,14 +46,12 @@ class ApiResourceAccessor(object):
         self._conf = conf
         self.api = api
 
-    def list(self, get_args=None, format=None, auth=None, **kwargs):
+    def list(self, get_args=None, format=None, auth=None, **kwargs):  # noqa: A002
         self._verify_call("list", "get")
         get_args = get_args or {}
         get_args.update(kwargs)
         get_args = self.api.convert_instances(get_args)
-        response = self.api.get(
-            self._conf["list_endpoint"], get_args, auth=auth, **self._hdrs(format)
-        )
+        response = self.api.get(self._conf["list_endpoint"], get_args, auth=auth, **self._hdrs(format))
         return self._build_response(response)
 
     def patch(self, new_objects, auth=None, *args, **kwargs):
@@ -66,18 +64,13 @@ class ApiResourceAccessor(object):
             **kwargs,
         )
 
-    def get(self, uri, format=None, auth=None, force_refresh=False):
+    def get(self, uri, format=None, auth=None, force_refresh=False):  # noqa: A002
         self._verify_call("detail", "get")
         if type(uri) is int or self._conf["list_endpoint"] not in uri:
-            uri = "%s%s/" % (self._conf["list_endpoint"], uri)
-        api_instance = (
-            self.api._object_cache.get(uri) if format != "application/json" else None
-        )
+            uri = f"{self._conf['list_endpoint']}{uri}/"
+        api_instance = self.api._object_cache.get(uri) if format != "application/json" else None
         if force_refresh or not api_instance or api_instance._lazy:
             response = self.api.get(uri, auth=auth, **self._hdrs(format))
-            # if response.content_type == 'application/json':
-            #     api_instance = self.api._object_cache.set(ApiResourceInstance(response.result, self))
-            # else:
             api_instance = self._build_response(response)
         return api_instance
 
@@ -86,15 +79,12 @@ class ApiResourceAccessor(object):
         data = self.api.convert_instances(data)
         response = self.api.post(self.endpoint, data, auth=auth, *args, **kwargs)
         if response.result:
-            return self.api._object_cache.set(
-                ApiResourceInstance(response.result, self)
-            )
-        else:
-            uri = response.headers["Location"]
-            rsrc_type, id = self.api.resource_and_id_from_uri(uri)
-            return self._parent.api._object_cache.set(
-                ApiResourceInstance({"resource_uri": uri, "id": id}, self, lazy=True)
-            )
+            return self.api._object_cache.set(ApiResourceInstance(response.result, self))
+        uri = response.headers["Location"]
+        rsrc_type, id_ = self.api.resource_and_id_from_uri(uri)
+        return self._parent.api._object_cache.set(
+            ApiResourceInstance({"resource_uri": uri, "id": id_}, self, lazy=True)
+        )
 
     @property
     def endpoint(self):
@@ -107,44 +97,34 @@ class ApiResourceAccessor(object):
             if is_data:
                 if is_flat:
                     return ApiFlatDataList(response, self)
-                else:
-                    return ApiDataList(response, self)
-            else:
-                # Lame detection of list results
-                if response.result.get("meta", {}).keys() > {
-                    "limit",
-                    "next",
-                    "previous",
-                }:
-                    return ApiResourceList(response, self)
-                else:
-                    return self.api._object_cache.set(
-                        ApiResourceInstance(response.result, self)
-                    )
-        elif ctype == "text/csv":
+                return ApiDataList(response, self)
+            # Lame detection of list results
+            if response.result.get("meta", {}).keys() > {
+                "limit",
+                "next",
+                "previous",
+            }:
+                return ApiResourceList(response, self)
+            return self.api._object_cache.set(ApiResourceInstance(response.result, self))
+        if ctype == "text/csv":
             return ApiCSVResult(response, self)
-        else:
-            return ApiBinaryResult(response, self)
+        return ApiBinaryResult(response, self)
 
-    def _hdrs(self, format=None):
+    def _hdrs(self, format=None):  # noqa: A002
         return {"headers": {"Accept": format}} if format else {}
 
     def _verify_call(self, access_type, method):
-        if method not in self._conf["allowed_%s_http_methods" % access_type]:
-            raise HttpMethodNotAllowed(
-                "%s method is not allowed on a %s %s"
-                % (method, self._conf["name"], access_type)
-            )
+        if method not in self._conf[f"allowed_{access_type}_http_methods"]:
+            raise HttpMethodNotAllowedError(f"{method} method is not allowed on a {self._conf['name']} {access_type}")
 
     def _is_data_response(self, response):
-        # TODO: Replace with a reasonable method of determining the response
         # type.
-        is_data = isinstance(response.result, (list,) + strtypes)
+        is_data = isinstance(response.result, (list, *strtypes))
         is_flat = oauth_parse_qs(response.url).get("flat", False) if is_data else False
         return is_data, is_flat
 
 
-class ApiResult(object):
+class ApiResult:
     """
     form an abject from the data returned in an api request response
     """
@@ -156,7 +136,7 @@ class ApiResult(object):
 
 class ApiCSVResult(ApiResult, list):
     def __init__(self, response, parent):
-        super(ApiCSVResult, self).__init__(response, parent)
+        super().__init__(response, parent)
         if isinstance(response.result, bytes):
             self.csv = csv.reader(response.result.decode().splitlines())
         else:
@@ -167,13 +147,13 @@ class ApiCSVResult(ApiResult, list):
 
 class ApiBinaryResult(ApiResult, bytearray):
     def __init__(self, response, parent):
-        super(ApiBinaryResult, self).__init__(response, parent)
+        super().__init__(response, parent)
         bytearray.__init__(self, response.result)
 
 
 class ApiResultList(ApiResult, deque):
     def __init__(self, response, parent):
-        super(ApiResultList, self).__init__(response, parent)
+        super().__init__(response, parent)
         deque.__init__(self, self._make_list(response))
 
     def _make_list(self, response):
@@ -188,11 +168,9 @@ class ApiDataList(ApiResultList):
         return ApiDataResult(r, self._parent)
 
 
-class ApiDataResult(object):
+class ApiDataResult:
     def __init__(self, row, parent):
-        self.record = [
-            ApiResourceInstance(r, parent.api.record) for r in row.get("record", [])
-        ]
+        self.record = [ApiResourceInstance(r, parent.api.record) for r in row.get("record", [])]
         self.user = row["user"]
         self.data = {int(d): v for d, v in row["data"].items()}
 
@@ -204,7 +182,7 @@ class ApiFlatDataList(ApiResultList):
 
 class ApiResourceList(ApiResultList):
     def __init__(self, response, parent):
-        super(ApiResourceList, self).__init__(response, parent)
+        super().__init__(response, parent)
         self._set_next_prev(response)
 
     def iter_all(self):
@@ -227,11 +205,11 @@ class ApiResourceList(ApiResultList):
         Note: This can create memory issues if more than 1000 values are downloaded. See iter_all
         """
 
-        while True:
-            try:
+        try:
+            while True:
                 self.load_next()
-            except StopIteration:
-                break
+        except StopIteration:
+            pass
         return self
 
     def _make_list(self, response):
@@ -242,7 +220,7 @@ class ApiResourceList(ApiResultList):
 
     def __delitem__(self, key):
         self[key].delete()
-        return super(ApiResourceList, self).__delitem__(key)
+        return super().__delitem__(key)
 
     def load_next(self):
         if self.nexturl:
@@ -267,16 +245,16 @@ class ApiResourceList(ApiResultList):
                 self.extend(self._make_list(response))
         except KeyError as e:
             raise ApiError(
-                "Cannot parse results, unexpected content received! %s \nFirst 64 chars of content: %s"
-                % (e, response.body[:64])
-            )
+                f"Cannot parse results, unexpected content received! {e} "
+                f"\nFirst 64 chars of content: {response.body[:64]}"
+            ) from None
 
     def _set_next_prev(self, response):
         self.nexturl = response.result["meta"].get("next", None)
         self.prevurl = response.result["meta"].get("prev", None)
 
 
-class ApiResourceInstance(object):
+class ApiResourceInstance:
     """Resource to form and access objects of the api
     /api/user/10/ , /api/range/12/, ...
     """
@@ -297,29 +275,22 @@ class ApiResourceInstance(object):
         for k, v in self.fields.items():
             if (
                 k in self._parent._conf["fields"]
-                and self._parent._conf["fields"][k].get("related_type", None)
-                == "to_one"
+                and self._parent._conf["fields"][k].get("related_type", None) == "to_one"
             ):
                 if isinstance(v, dict):
-                    rsrc_type, id = self._parent.api.resource_and_id_from_uri(
-                        v.get("resource_uri", "")
-                    )
+                    rsrc_type, id_ = self._parent.api.resource_and_id_from_uri(v.get("resource_uri", ""))
                     if rsrc_type:
-                        self.fields[k] = self._parent.api._object_cache.set(
-                            ApiResourceInstance(v, rsrc_type)
-                        )
+                        self.fields[k] = self._parent.api._object_cache.set(ApiResourceInstance(v, rsrc_type))
 
                 elif isinstance(v, strtypes):
-                    rsrc_type, id = self._parent.api.resource_and_id_from_uri(v)
+                    rsrc_type, id_ = self._parent.api.resource_and_id_from_uri(v)
                     if rsrc_type:
                         # Is there already a cached object?
                         rsrc = self._parent.api._object_cache.get(v)
                         # If not, create a lazy one.
                         if not rsrc:
                             rsrc = self._parent.api._object_cache.set(
-                                ApiResourceInstance(
-                                    {"resource_uri": v, "id": id}, rsrc_type, lazy=True
-                                )
+                                ApiResourceInstance({"resource_uri": v, "id": id}, rsrc_type, lazy=True)
                             )
                         self.fields[k] = rsrc
 
@@ -329,32 +300,22 @@ class ApiResourceInstance(object):
             if name == "data":
                 return self._decode_data()
             return self.fields[name]
-        elif (
-            self._lazy
-            and name in self._parent._conf["fields"]
-            and "resource_uri" in self.fields
-        ):
+        if self._lazy and name in self._parent._conf["fields"] and "resource_uri" in self.fields:
             self._parent.api.resource_from_uri(self.fields["resource_uri"])
             self._lazy = False
             return getattr(self, name)
-        raise AttributeError(
-            "Attribute '%s' not found on %s" % (name, self._parent._conf["name"])
-        )
+        raise AttributeError(f"Attribute '{name}' not found on {self._parent._conf['name']}")
 
     def __setattr__(self, name, value):
         if name in self.fields:
             self.fields[name] = value
         else:
-            super(ApiResourceInstance, self).__setattr__(name, value)
+            super().__setattr__(name, value)
 
     def __repr__(self):
         # Lame exception for devices.  :(
         pk = "deviceid" if self._parent._name == "device" else "id"
-        return "<%s.%s: %s>" % (
-            self.__module__,
-            self._parent._name,
-            getattr(self, pk, None),
-        )
+        return f"<{self.__module__}.{self._parent._name}: {getattr(self, pk, None)}>"
 
     def update(self, data=None, *args, **kwargs):
         self._parent._verify_call("detail", "put")
@@ -373,10 +334,8 @@ class ApiResourceInstance(object):
 
     def delete(self, *args, **kwargs):
         self._parent._verify_call("detail", "delete")
-        _response = self._parent.api.delete(
-            self.fields["resource_uri"], *args, **kwargs
-        )
-        self.fields = {k: None for k in self.fields.keys()}
+        _response = self._parent.api.delete(self.fields["resource_uri"], *args, **kwargs)
+        self.fields = {k: None for k in self.fields}
 
     def _decode_data(self):
         if not hasattr(self, "_decoded_data"):
@@ -385,21 +344,18 @@ class ApiResourceInstance(object):
                 try:
                     self._decoded_data = fn(self.fields["data"])
                     break
-                except Exception:
-                    pass
+                except Exception as e:
+                    print(e)
         return self._decoded_data
 
     def _decode_binary(self, data):
         return struct.unpack("i" * self.nsample, base64.b64decode(data))
 
     def _decode_array(self, data):
-        return [
-            tuple(int(i) for i in v.split(","))
-            for v in data.strip("()[]").split("), (")
-        ]
+        return [tuple(int(i) for i in v.split(",")) for v in data.strip("()[]").split("), (")]
 
 
-class ApiHelper(object):
+class ApiHelper:
     def __init__(
         self,
         api_key=None,
@@ -418,7 +374,7 @@ class ApiHelper(object):
         :param verify_ssl:
         """
 
-        super(ApiHelper, self).__init__()
+        super().__init__()
         self.resource_conf = {}
         self.resources = {}
         self._resource_cache = None
@@ -432,18 +388,8 @@ class ApiHelper(object):
         self.verify_ssl = verify_ssl
 
         if CACHED_API_RESOURCE_LIST is not None:
-            self._resource_cache = (
-                "%s_%s"
-                % (
-                    CACHED_API_RESOURCE_LIST,
-                    re.sub(
-                        r"\W+",
-                        ".",
-                        "%s.%s.%s"
-                        % (self.base_url, sys.version_info.major, self.api_version),
-                    ),
-                )
-            ).rstrip(".")
+            tmp = re.sub(r"\W+", ".", f"{self.base_url}.{sys.version_info.major}.{self.api_version}")
+            self._resource_cache = (f"{CACHED_API_RESOURCE_LIST}_{tmp}").rstrip(".")
 
     @property
     def freq(self):
@@ -455,19 +401,15 @@ class ApiHelper(object):
         if name in self.resources:
             return self.resources[name]
         if name in self.resource_conf:
-            self.resources[name] = ApiResourceAccessor(
-                name, self.resource_conf[name], self
-            )
+            self.resources[name] = ApiResourceAccessor(name, self.resource_conf[name], self)
             return self.resources[name]
-        else:
-            raise AttributeError("'%s' is not a valid API endpoint" % name)
+        raise AttributeError(f"'{name}' is not a valid API endpoint")
 
     def clear_resource_cache(self):
-        if self._resource_cache is not None:
-            if os.path.isfile(self._resource_cache):
-                os.remove(self._resource_cache)
-                self.resources = {}
-                self.resource_conf = {}
+        if self._resource_cache is not None and Path.is_file(self._resource_cache):
+            Path.unlink(self._resource_cache)
+            self.resources = {}
+            self.resource_conf = {}
 
     def clear_object_cache(self):
         self._object_cache.clear()
@@ -475,15 +417,15 @@ class ApiHelper(object):
     def build_resources(self):
         if self._resource_cache is not None:
             try:
-                with open(self._resource_cache, "rb") as f:
+                with Path.open(self._resource_cache, "rb") as f:
                     self.resource_conf = pickle.load(f)
-            except IOError:
+            except OSError:
                 self._fetch_resource_list()
                 try:
-                    with open(self._resource_cache, "wb+") as f:
+                    with Path.open(self._resource_cache, "wb+") as f:
                         pickle.dump(self.resource_conf, f)
-                except IOError as e:
-                    print("Couldn't write to stash file: %s" % e)
+                except OSError as e:
+                    print(f"Couldn't write to stash file: {e}")
                 except Exception as e:
                     print(e)
         else:
@@ -501,16 +443,13 @@ class ApiHelper(object):
 
         if not auth:
             return None
-        elif isinstance(
-            auth, (requests.auth.HTTPBasicAuth, HexoAuth, OAuth1Token, OAuth2Token)
-        ):
+        if isinstance(auth, (requests.auth.HTTPBasicAuth, HexoAuth, OAuth1Token, OAuth2Token)):
             return auth
-        elif isinstance(auth, strtypes):
+        if isinstance(auth, strtypes):
             return HexoAuth(key, secret, *auth.split(":"))
-        elif len(auth) == 2:
+        if len(auth) == 2:
             return HexoAuth(key, secret, *auth)
-        else:
-            return None
+        return None
 
     def _fetch_resource_list(self):
         resource_list = self.get("/api/").result
@@ -521,7 +460,7 @@ class ApiHelper(object):
                 self.resource_conf[n] = self.get(r["schema"]).result
                 self.resource_conf[n]["list_endpoint"] = r["list_endpoint"]
                 self.resource_conf[n]["name"] = n
-            except HttpNotFound:
+            except HttpNotFoundError:
                 # Continue if a resource listed in /api/ is unavailable.
                 pass
             time.sleep(0.3)
@@ -530,9 +469,7 @@ class ApiHelper(object):
         parsed = urlparse(base_url)
         if parsed.netloc:
             return parsed.geturl()
-        raise ValueError(
-            "Unable to determine URL from provided base_url arg: %s.", base_url
-        )
+        raise ValueError("Unable to determine URL from provided base_url arg: %s.", base_url)
 
     def convert_instances(self, value_dict):
         """
@@ -549,31 +486,22 @@ class ApiHelper(object):
         """
         if k in self.resources and type(v) is ApiResourceInstance:
             return v.resource_uri
-        elif isinstance(v, datetime.datetime):
+        if isinstance(v, datetime.datetime):
             return int(time.mktime(v.timetuple())) * 256
         return v
 
-    def _request(
-        self, path, method, data=None, params=None, auth=None, headers=None, **kwargs
-    ):
+    def _request(self, path, method, data=None, params=None, auth=None, headers=None, **kwargs):
         auth = self._create_auth(auth) if auth else self.auth
         if params:
             # Make lists or sets comma-separated strings.
-            params = {
-                k: ",".join(str(i) for i in v) if isinstance(v, (tuple, list)) else v
-                for k, v in params.items()
-            }
+            params = {k: ",".join(str(i) for i in v) if isinstance(v, (tuple, list)) else v for k, v in params.items()}
         url = self.base_url + path
         req_headers = {"Accept": "application/json", "Content-type": "application/json"}
         if self.api_version:
             req_headers["X-HexoAPIVersion"] = self.api_version
         if headers:
             req_headers.update(headers)
-        if (
-            data
-            and not isinstance(data, strtypes)
-            and req_headers["Content-type"] == "application/json"
-        ):
+        if data and not isinstance(data, strtypes) and req_headers["Content-type"] == "application/json":
             data = json.dumps(data)
         kwargs.setdefault("verify", self.verify_ssl)
         response = ApiResponse(
@@ -596,9 +524,7 @@ class ApiHelper(object):
         return self._request(path, "post", data, auth=auth, headers=headers, **kwargs)
 
     def get(self, path, data=None, auth=None, headers=None, **kwargs):
-        return self._request(
-            path, "get", params=data, auth=auth, headers=headers, **kwargs
-        )
+        return self._request(path, "get", params=data, auth=auth, headers=headers, **kwargs)
 
     def put(self, path, data=None, auth=None, headers=None, **kwargs):
         return self._request(path, "put", data, auth=auth, headers=headers, **kwargs)
@@ -613,48 +539,42 @@ class ApiHelper(object):
         if path:
             if path.startswith(self.base_url):
                 path = path[len(self.base_url) :]
-            rsrc_type, id = self.resource_and_id_from_uri(path)
+            rsrc_type, id_ = self.resource_and_id_from_uri(path)
             if rsrc_type:
                 return rsrc_type.get(path)
         return None
 
     def resource_and_id_from_uri(self, path):
-        base_uri, id = re.match(r"^(.+?)(\d+)/$", path).groups()
+        base_uri, id1 = re.match(r"^(.+?)(\d+)/$", path).groups()
         for k, r in self.resource_conf.items():
             if r["list_endpoint"] == base_uri:
-                return getattr(self, k), id
+                return getattr(self, k), id1
         return None, None
 
     def _throw_http_exception(self, response):
         if response.status_code == 400:
-            raise HttpBadRequest(response)
+            raise HttpBadRequestError(response)
         if response.status_code == 401:
-            raise HttpUnauthorized(response)
+            raise HttpUnauthorizedError(response)
         if response.status_code == 403:
-            raise HttpForbidden(response)
+            raise HttpForbiddenError(response)
         if response.status_code == 404:
-            raise HttpNotFound(response)
+            raise HttpNotFoundError(response)
         if response.status_code == 405:
-            raise HttpMethodNotAllowed(response)
+            raise HttpMethodNotAllowedError(response)
         if response.status_code == 500:
             raise HttpInternalServerError(response)
         if response.status_code == 501:
-            raise HttpNotImplemented(response)
+            raise HttpNotImplementedError(response)
         raise HttpError(response)
 
     def oauth1_get_request_token_url(self, callback_uri):
-        self.auth = OAuth1Token(
-            self.api_key, self.api_secret, oauth_callback=callback_uri
-        )
-        # oauth_header = create_oauth_header(oauth, 'POST', request_token_url, secret)
-        # return requests.post(request_token_url, headers={'Authorization': oauth_header})
+        self.auth = OAuth1Token(self.api_key, self.api_secret, oauth_callback=callback_uri)
+
         resp = self.post("/oauth/request_token")
         tokens = oauth_parse_qs(resp.content)
         self.auth.set(**tokens)
-        return "%s/oauth/authorize?oauth_token=%s" % (
-            self.base_url,
-            tokens["oauth_token"],
-        )
+        return f"{self.base_url}/oauth/authorize?oauth_token={tokens['oauth_token']}"
 
     def oauth1_get_access_token(self, url):
         tokens = oauth_parse_qs(url)
@@ -663,17 +583,9 @@ class ApiHelper(object):
         self.auth.set(**oauth_parse_qs(resp.content))
         return self.auth
 
-    def oauth2_get_request_token_url(
-        self, callback_uri, grant_type="authorization_code", scope="readonly"
-    ):
+    def oauth2_get_request_token_url(self, callback_uri, grant_type="authorization_code", scope="readonly"):
         self.auth = OAuth2Token(
-            **{
-                "key": self.api_key,
-                "secret": self.api_secret,
-                "callback_uri": callback_uri,
-                "grant_type": grant_type,
-                "scope": scope,
-            }
+            key=self.api_key, secret=self.api_secret, callback_uri=callback_uri, grant_type=grant_type, scope=scope
         )
         get_args = {
             "response_type": self.auth.response_type,
@@ -682,8 +594,8 @@ class ApiHelper(object):
             "scope": self.auth.scope,
             "redirect_uri": self.auth.callback_uri,
         }
-        querystr = "&".join("%s=%s" % (k, oauth_encode(v)) for k, v in get_args.items())
-        return "%s/api/connect/oauth2/auth/?%s" % (self.base_url, querystr)
+        querystr = "&".join(f"{k}={oauth_encode(v)}" for k, v in get_args.items())
+        return f"{self.base_url}/api/connect/oauth2/auth/?{querystr}"
 
     def oauth2_get_access_token(self, *args, **kwargs):
         """
@@ -696,31 +608,26 @@ class ApiHelper(object):
             url = args[0]
             bits = oauth_parse_qs(url, fragment=self.auth.response_type == "token")
             if self.auth.state != bits["state"]:
-                raise Exception(
-                    "State verification failed! Couldn't find %s in %s"
-                    % (self.auth.state, bits)
-                )
+                raise Exception(f"State verification failed! Couldn't find {self.auth.state} in {bits}")
             if self.auth.response_type == "code":
                 return self._fetch_oauth2_access_token(
                     grant_type="authorization_code",
                     code=bits["code"],
                     redirect_uri=self.auth.callback_uri,
                 )
-            elif self.auth.response_type == "token":
+            if self.auth.response_type == "token":
                 self.auth.set(**bits)
                 return self.auth
-        elif len(args) == 2:
-            kwargs.update(zip(("username", "password"), args))
+            return None
+        if len(args) == 2:
+            kwargs.update(zip(("username", "password"), args, strict=False))
             self.auth = OAuth2Token(self.api_key, self.api_secret)
             return self._fetch_oauth2_access_token(grant_type="password", **kwargs)
-        else:
-            raise ValueError("Unexpected arguments passed to oauth2_get_access_token()")
+        raise ValueError("Unexpected arguments passed to oauth2_get_access_token()")
 
     def _fetch_oauth2_access_token(self, **kwargs):
         basicauth = requests.auth.HTTPBasicAuth(self.api_key, self.api_secret)
-        response = requests.post(
-            "%s/api/connect/oauth2/token/" % self.base_url, data=kwargs, auth=basicauth
-        )
+        response = requests.post(f"{self.base_url}/api/connect/oauth2/token/", data=kwargs, auth=basicauth)
         if response.status_code >= 400:
             self._throw_http_exception(response)
         self.auth.set(**response.json())
@@ -731,18 +638,12 @@ class ApiHelper(object):
         token = token or self.auth
         data = {
             "grant_type": "refresh_token",
-            "refresh_token": token.refresh_token
-            if isinstance(token, OAuth2Token)
-            else token,
+            "refresh_token": token.refresh_token if isinstance(token, OAuth2Token) else token,
         }
         if not data["refresh_token"]:
-            raise ValueError(
-                "Unable to find a refresh token.  Have you loaded an OAuth2 token yet?"
-            )
+            raise ValueError("Unable to find a refresh token.  Have you loaded an OAuth2 token yet?")
         basicauth = requests.auth.HTTPBasicAuth(self.api_key, self.api_secret)
-        response = requests.post(
-            "%s/api/connect/oauth2/token/" % self.base_url, data=data, auth=basicauth
-        )
+        response = requests.post(f"{self.base_url}/api/connect/oauth2/token/", data=data, auth=basicauth)
         if response.status_code >= 400:
             self._throw_http_exception(response)
         self.auth.set(**response.json())
@@ -772,10 +673,10 @@ class HexoAuth(requests.auth.HTTPBasicAuth):
             self.password = password
 
     def __call__(self, request):
-        request = super(HexoAuth, self).__call__(request)
+        request = super().__call__(request)
         ts = int(time.time())
-        digest = hashlib.sha1(
-            ("%s%s%s" % (self.api_secret, ts, request.url)).encode("utf8")
+        digest = hashlib.sha1(  # noqa: S324
+            (f"{self.api_secret}{ts}{request.url}").encode()
         ).hexdigest()
         request.headers["X-HEXOTIMESTAMP"] = ts
         request.headers["X-HEXOAPIKEY"] = self.api_key
@@ -783,7 +684,7 @@ class HexoAuth(requests.auth.HTTPBasicAuth):
         return request
 
 
-class OAuth1Token(object):
+class OAuth1Token:
     """
     Basic OAuth1 support in combination with ApiHelper.
     """
@@ -827,39 +728,29 @@ class OAuth1Token(object):
         req_params = oauth_parse_qs(request.url)
         oauth_vars = self._request_args()
         token_secret = oauth_vars.pop("oauth_token_secret", "")
-        key = "&".join(
-            oauth_encode(i) for i in [self.oauth_consumer_secret, token_secret]
-        )
+        key = "&".join(oauth_encode(i) for i in [self.oauth_consumer_secret, token_secret])
 
         oauth_vars["oauth_consumer_key"] = self.oauth_consumer_key
         oauth_vars["oauth_signature_method"] = "HMAC-SHA1"
-        oauth_vars["oauth_nonce"] = random.randint(1000000, 9999999)
+        oauth_vars["oauth_nonce"] = secrets.randbelow(9999999)
         oauth_vars["oauth_timestamp"] = int(time.time())
-        oauth_vars = {
-            oauth_encode(k): oauth_encode(str(v)) for k, v in oauth_vars.items()
-        }
+        oauth_vars = {oauth_encode(k): oauth_encode(str(v)) for k, v in oauth_vars.items()}
 
         params = oauth_vars.copy()
         params.pop("realms", None)
         params.update(req_params or {})
-        params_str = "&".join("%s=%s" % (k, v) for k, v in sorted(params.items()))
+        params_str = "&".join(f"{k}={v}" for k, v in sorted(params.items()))
 
         qpos = request.url.rfind("?")
         uri = request.url[: qpos if qpos > -1 else len(request.url)]
-        base_str = "&".join(
-            oauth_encode(i) for i in [request.method.upper(), uri, params_str]
-        )
+        base_str = "&".join(oauth_encode(i) for i in [request.method.upper(), uri, params_str])
 
-        oauth_vars["oauth_signature"] = oauth_encode(
-            binascii.b2a_base64(hmac.new(key, base_str, sha1).digest())[:-1]
-        )
-        request.headers["Authorization"] = "OAuth " + ",".join(
-            '%s="%s"' % (k, v) for k, v in oauth_vars.items()
-        )
+        oauth_vars["oauth_signature"] = oauth_encode(binascii.b2a_base64(hmac.new(key, base_str, sha1).digest())[:-1])
+        request.headers["Authorization"] = "OAuth " + ",".join(f'{k}="{v}"' for k, v in oauth_vars.items())
         return request
 
 
-class OAuth2Token(object):
+class OAuth2Token:
     """
     Basic OAuth2 support in combination with ApiHelper.
     """
@@ -884,11 +775,11 @@ class OAuth2Token(object):
         self.set(**kwargs)
 
     def __call__(self, request):
-        request.headers["Authorization"] = "Bearer %s" % self.access_token
+        request.headers["Authorization"] = f"Bearer {self.access_token}"
         return request
 
     def generate_state(self):
-        self.state = str(random.randint(1000000, 9999999))
+        self.state = str(secrets.randbelow(9999999))
         return self.state
 
     def set(self, **kwargs):
@@ -930,12 +821,10 @@ class HexoApi(ApiHelper):
         """
         if base_url is None:
             base_url = "https://api.hexoskin.com"
-        return super(HexoApi, self).__init__(
-            api_key, api_secret, api_version, auth, base_url, verify_ssl
-        )
+        super().__init__(api_key, api_secret, api_version, auth, base_url, verify_ssl)
 
 
-class ApiResponse(object):
+class ApiResponse:
     """
     This was built before using the excellent `requests` library so now it
     seems a little silly to wrap the requests.response object with a less
@@ -956,7 +845,7 @@ class ApiResponse(object):
         self.response = response
 
     def success(self):
-        200 <= self.status_code < 400
+        return 200 <= self.status_code < 400
 
     @property
     def content_type(self):
@@ -966,15 +855,10 @@ class ApiResponse(object):
         return getattr(self.response, attr)
 
     def __str__(self):
-        return "%s %s %s\n%s" % (
-            self.status_code,
-            self.method.ljust(6),
-            self.url,
-            self.result,
-        )
+        return f"{self.status_code} {self.method.ljust(6)} {self.url}\n{self.result}"
 
 
-class ApiObjectCache(object):
+class ApiObjectCache:
     def __init__(self, api, ttl=3600):
         self.api = api
         self.ttl = ttl
@@ -987,8 +871,7 @@ class ApiObjectCache(object):
         if obj:
             if time.time() - obj[0] < self.ttl:
                 return obj[1]
-            else:
-                del self._objects[uri]
+            del self._objects[uri]
         return None
 
     def set(self, obj):
@@ -999,9 +882,8 @@ class ApiObjectCache(object):
         if uri in self._objects:
             self._objects[uri][1].update_fields(obj.fields)
             return self._objects[uri][1]
-        else:
-            self._objects[uri] = (time.time(), obj)
-            return obj
+        self._objects[uri] = (time.time(), obj)
+        return obj
 
     def clear(self, uri):
         uri = self._strip_host(uri)

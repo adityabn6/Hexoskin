@@ -2,7 +2,7 @@ class ApiError(Exception):
     pass
 
 
-class MethodNotAllowed(Exception):
+class MethodNotAllowedError(Exception):
     pass
 
 
@@ -15,30 +15,30 @@ class HttpError(Exception):
         try:
             return str(self.response.json()["errors"])
         except Exception:
-            return super(HttpError, self).__str__()
+            return super().__str__()
 
 
 class HttpClientError(HttpError):
     pass
 
 
-class HttpBadRequest(HttpClientError):
+class HttpBadRequestError(HttpClientError):
     pass
 
 
-class HttpUnauthorized(HttpClientError):
+class HttpUnauthorizedError(HttpClientError):
     pass
 
 
-class HttpForbidden(HttpClientError):
+class HttpForbiddenError(HttpClientError):
     pass
 
 
-class HttpNotFound(HttpClientError):
+class HttpNotFoundError(HttpClientError):
     pass
 
 
-class HttpMethodNotAllowed(HttpClientError):
+class HttpMethodNotAllowedError(HttpClientError):
     pass
 
 
@@ -50,5 +50,5 @@ class HttpInternalServerError(HttpServerError):
     pass
 
 
-class HttpNotImplemented(HttpServerError):
+class HttpNotImplementedError(HttpServerError):
     pass
